@@ -21,7 +21,8 @@ namespace InventorDrawingCopier.Core
 
             var pathMap = BuildPathMap(nodes, destinationFolder);
 
-            // Step 1: Raw file copy for all selected nodes
+            // Step 1: Copy all selected files to the destination folder
+            var copied = new List<DocumentNode>();
             foreach (var node in nodes.Where(n => n.IsSelected))
             {
                 string destPath = pathMap[node.OriginalFullPath];
@@ -40,25 +41,19 @@ namespace InventorDrawingCopier.Core
 
                 System.IO.File.Copy(node.OriginalFullPath, destPath, overwrite: true);
                 node.CopiedFullPath = destPath;
+                copied.Add(node);
             }
 
-            // Step 2: Relink copied assemblies bottom-up (deepest first).
-            // Each copied assembly is opened, and any occurrence that references an
-            // original path that has a new copy is relinked via ReplacedBy.
-            var copiedAssemblies = nodes
-                .Where(n => n.IsSelected && n.CopiedFullPath != null && n.Kind == DocumentKind.Assembly)
-                .OrderByDescending(n => n.Depth)
-                .ToList();
+            // Detect whether any files were renamed (name changed, not just relocated).
+            // When names are preserved, Inventor's own file resolution finds the copies
+            // automatically because it searches the assembly's directory on open.
+            bool anyRenamed = copied.Any(n =>
+                !string.Equals(n.NewName, n.OriginalFileName, StringComparison.OrdinalIgnoreCase));
 
-            foreach (var asmNode in copiedAssemblies)
-            {
-                RelinkAssembly(asmNode.CopiedFullPath, pathMap);
-            }
-
-            // Step 3: Open all new files in Inventor visibly (shallowest first so
-            // parents are open before Inventor tries to resolve their children).
-            var filesToOpen = nodes
-                .Where(n => n.IsSelected && n.CopiedFullPath != null)
+            // Step 2: Open all copied files in Inventor, shallowest (parents) first.
+            // Parents must be open before children so Inventor can resolve sub-references
+            // as it loads the parent documents.
+            var filesToOpen = copied
                 .OrderBy(n => n.Depth)
                 .ToList();
 
@@ -71,100 +66,27 @@ namespace InventorDrawingCopier.Core
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine("Could not open " + node.CopiedFullPath + ": " + ex.Message);
+                    System.Diagnostics.Debug.WriteLine(
+                        "Could not open " + node.CopiedFullPath + ": " + ex.Message);
                 }
             }
 
-            int count = nodes.Count(n => n.IsSelected && n.CopiedFullPath != null);
-            MessageBox.Show(
-                "Successfully copied " + count + " file(s) to:\n" + destinationFolder + "\n\n" +
-                "Note: If the copied drawing still shows the original model, use\n" +
-                "Manage → Replace Reference in Inventor to update the drawing.",
-                "Copy Complete",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        }
+            // Step 3: Report results
+            string message = "Successfully copied " + copied.Count + " file(s) to:\n" + destinationFolder;
 
-        /// <summary>
-        /// Opens a copied assembly, iterates its direct occurrences, and calls
-        /// ComponentOccurrence.ReplacedBy for any occurrence whose original path
-        /// has a corresponding new copy in pathMap.
-        /// Only direct occurrences are processed here — sub-assemblies are relinked
-        /// separately when their own copied file is processed (bottom-up order).
-        /// </summary>
-        private void RelinkAssembly(string copiedAsmPath, Dictionary<string, string> pathMap)
-        {
-            bool wasAlreadyOpen = IsDocumentOpen(copiedAsmPath, out Document existingDoc);
-            AssemblyDocument asmDoc = null;
-
-            try
+            if (anyRenamed)
             {
-                Document openedDoc = wasAlreadyOpen
-                    ? existingDoc
-                    : _app.Documents.Open(copiedAsmPath, false);
-
-                asmDoc = (AssemblyDocument)openedDoc;
-
-                foreach (ComponentOccurrence occurrence in asmDoc.ComponentDefinition.Occurrences)
-                {
-                    string currentRef;
-                    try
-                    {
-                        currentRef = occurrence.ReferencedDocumentDescriptor.FullDocumentName;
-                    }
-                    catch
-                    {
-                        continue; // Virtual or proxy occurrence
-                    }
-
-                    if (!pathMap.TryGetValue(currentRef, out string newPath))
-                        continue;
-
-                    try
-                    {
-                        // Open the new copy so we can get its ComponentDefinition
-                        bool newAlreadyOpen = IsDocumentOpen(newPath, out Document newExisting);
-                        Document newDoc = newAlreadyOpen
-                            ? newExisting
-                            : _app.Documents.Open(newPath, false);
-
-                        ComponentDefinition newDef = GetComponentDefinition(newDoc);
-                        if (newDef != null)
-                            occurrence.ReplacedBy(newDef, true, false);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine(
-                            "ReplacedBy failed " + currentRef + " -> " + newPath + ": " + ex.Message);
-                    }
-                }
-
-                asmDoc.Save2(false);
+                message +=
+                    "\n\n⚠ Some files were renamed. Assembly references to renamed files " +
+                    "still point to the originals.\n\n" +
+                    "To relink renamed references:\n" +
+                    "  1. Open the copied assembly in Inventor\n" +
+                    "  2. Go to Manage → Find Missing Files, or right-click the assembly\n" +
+                    "     and choose Replace Reference to select the renamed copies.";
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine("RelinkAssembly failed for " + copiedAsmPath + ": " + ex.Message);
-            }
-            finally
-            {
-                if (!wasAlreadyOpen && asmDoc != null)
-                {
-                    try { asmDoc.Close(SkipSave: false); } catch { }
-                }
-            }
-        }
 
-        private static ComponentDefinition GetComponentDefinition(Document doc)
-        {
-            switch (doc.DocumentType)
-            {
-                case DocumentTypeEnum.kAssemblyDocumentObject:
-                    return ((AssemblyDocument)doc).ComponentDefinition;
-                case DocumentTypeEnum.kPartDocumentObject:
-                    return ((PartDocument)doc).ComponentDefinition;
-                default:
-                    return null;
-            }
+            MessageBox.Show(message, "Copy Complete", MessageBoxButtons.OK,
+                anyRenamed ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 
         private Dictionary<string, string> BuildPathMap(List<DocumentNode> nodes, string destinationFolder)
