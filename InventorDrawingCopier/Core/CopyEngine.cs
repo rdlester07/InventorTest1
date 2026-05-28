@@ -42,19 +42,21 @@ namespace InventorDrawingCopier.Core
                 node.CopiedFullPath = destPath;
             }
 
-            // Step 2: Relink each copied document via ReferencedFileDescriptors.
-            // Process deepest nodes first so child assemblies are relinked before parents.
-            var selectedCopied = nodes
-                .Where(n => n.IsSelected && n.CopiedFullPath != null)
+            // Step 2: Relink copied assemblies bottom-up (deepest first).
+            // Each copied assembly is opened, and any occurrence that references an
+            // original path that has a new copy is relinked via ReplacedBy.
+            var copiedAssemblies = nodes
+                .Where(n => n.IsSelected && n.CopiedFullPath != null && n.Kind == DocumentKind.Assembly)
                 .OrderByDescending(n => n.Depth)
                 .ToList();
 
-            foreach (var node in selectedCopied)
+            foreach (var asmNode in copiedAssemblies)
             {
-                RelinkDocument(node.CopiedFullPath, pathMap);
+                RelinkAssembly(asmNode.CopiedFullPath, pathMap);
             }
 
-            // Step 3: Open all new files in Inventor visibly (shallowest first)
+            // Step 3: Open all new files in Inventor visibly (shallowest first so
+            // parents are open before Inventor tries to resolve their children).
             var filesToOpen = nodes
                 .Where(n => n.IsSelected && n.CopiedFullPath != null)
                 .OrderBy(n => n.Depth)
@@ -75,58 +77,93 @@ namespace InventorDrawingCopier.Core
 
             int count = nodes.Count(n => n.IsSelected && n.CopiedFullPath != null);
             MessageBox.Show(
-                "Successfully copied " + count + " file(s) to:\n" + destinationFolder,
+                "Successfully copied " + count + " file(s) to:\n" + destinationFolder + "\n\n" +
+                "Note: If the copied drawing still shows the original model, use\n" +
+                "Manage → Replace Reference in Inventor to update the drawing.",
                 "Copy Complete",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
 
         /// <summary>
-        /// Updates all file references inside a copied document using the Inventor
-        /// ReferencedFileDescriptors API, which works uniformly for .ipt, .iam, and .idw/.dwg.
+        /// Opens a copied assembly, iterates its direct occurrences, and calls
+        /// ComponentOccurrence.ReplacedBy for any occurrence whose original path
+        /// has a corresponding new copy in pathMap.
+        /// Only direct occurrences are processed here — sub-assemblies are relinked
+        /// separately when their own copied file is processed (bottom-up order).
         /// </summary>
-        private void RelinkDocument(string copiedDocPath, Dictionary<string, string> pathMap)
+        private void RelinkAssembly(string copiedAsmPath, Dictionary<string, string> pathMap)
         {
-            bool wasAlreadyOpen = IsDocumentOpen(copiedDocPath, out Document existingDoc);
-            Document doc = null;
+            bool wasAlreadyOpen = IsDocumentOpen(copiedAsmPath, out Document existingDoc);
+            AssemblyDocument asmDoc = null;
 
             try
             {
-                doc = wasAlreadyOpen
+                Document openedDoc = wasAlreadyOpen
                     ? existingDoc
-                    : _app.Documents.Open(copiedDocPath, false);
+                    : _app.Documents.Open(copiedAsmPath, false);
 
-                // ReferencedFileDescriptors is the correct Inventor API for changing
-                // file-level references in any document type (assembly, part, drawing).
-                foreach (ReferencedFileDescriptor refFile in doc.File.ReferencedFileDescriptors)
+                asmDoc = (AssemblyDocument)openedDoc;
+
+                foreach (ComponentOccurrence occurrence in asmDoc.ComponentDefinition.Occurrences)
                 {
-                    string origRef = refFile.FullFileName;
-                    if (pathMap.TryGetValue(origRef, out string newPath))
+                    string currentRef;
+                    try
                     {
-                        try
-                        {
-                            refFile.ReplaceReference(newPath);
-                        }
-                        catch (Exception ex)
-                        {
-                            System.Diagnostics.Debug.WriteLine(
-                                "ReplaceReference failed " + origRef + " -> " + newPath + ": " + ex.Message);
-                        }
+                        currentRef = occurrence.ReferencedDocumentDescriptor.FullDocumentName;
+                    }
+                    catch
+                    {
+                        continue; // Virtual or proxy occurrence
+                    }
+
+                    if (!pathMap.TryGetValue(currentRef, out string newPath))
+                        continue;
+
+                    try
+                    {
+                        // Open the new copy so we can get its ComponentDefinition
+                        bool newAlreadyOpen = IsDocumentOpen(newPath, out Document newExisting);
+                        Document newDoc = newAlreadyOpen
+                            ? newExisting
+                            : _app.Documents.Open(newPath, false);
+
+                        ComponentDefinition newDef = GetComponentDefinition(newDoc);
+                        if (newDef != null)
+                            occurrence.ReplacedBy(newDef, true, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine(
+                            "ReplacedBy failed " + currentRef + " -> " + newPath + ": " + ex.Message);
                     }
                 }
 
-                doc.Save2(false);
+                asmDoc.Save2(false);
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("RelinkDocument failed for " + copiedDocPath + ": " + ex.Message);
+                System.Diagnostics.Debug.WriteLine("RelinkAssembly failed for " + copiedAsmPath + ": " + ex.Message);
             }
             finally
             {
-                if (!wasAlreadyOpen && doc != null)
+                if (!wasAlreadyOpen && asmDoc != null)
                 {
-                    try { doc.Close(SkipSave: false); } catch { }
+                    try { asmDoc.Close(SkipSave: false); } catch { }
                 }
+            }
+        }
+
+        private static ComponentDefinition GetComponentDefinition(Document doc)
+        {
+            switch (doc.DocumentType)
+            {
+                case DocumentTypeEnum.kAssemblyDocumentObject:
+                    return ((AssemblyDocument)doc).ComponentDefinition;
+                case DocumentTypeEnum.kPartDocumentObject:
+                    return ((PartDocument)doc).ComponentDefinition;
+                default:
+                    return null;
             }
         }
 
