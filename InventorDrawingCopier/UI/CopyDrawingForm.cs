@@ -22,8 +22,13 @@ namespace InventorDrawingCopier.UI
         {
             _nodes = nodes;
             InitializeComponent();
-            lblDrawingPath.Text = "Drawing: " + drawingPath;
-            txtDestinationFolder.Text = System.IO.Path.GetDirectoryName(drawingPath) + "_Copy";
+            LayoutBottomButtons();
+
+            lblDrawingPath.Text           = "Drawing: " + drawingPath;
+            txtDestinationFolder.Text     = System.IO.Path.GetDirectoryName(drawingPath) + "_Copy";
+
+            this.Resize += (s, e) => LayoutBottomButtons();
+
             PopulateGrid();
         }
 
@@ -56,8 +61,8 @@ namespace InventorDrawingCopier.UI
         {
             using (var dialog = new FolderBrowserDialog())
             {
-                dialog.Description = "Select destination folder for copied files";
-                dialog.SelectedPath = txtDestinationFolder.Text;
+                dialog.Description      = "Select destination folder for copied files";
+                dialog.SelectedPath     = txtDestinationFolder.Text;
                 dialog.ShowNewFolderButton = true;
 
                 if (dialog.ShowDialog() == DialogResult.OK)
@@ -92,10 +97,10 @@ namespace InventorDrawingCopier.UI
             {
                 var node = (DocumentNode)row.Tag;
                 node.IsSelected = (bool)(row.Cells[ColCheck].Value ?? false);
-                node.NewName = row.Cells[ColNewName].Value?.ToString() ?? node.OriginalFileName;
+                node.NewName    = row.Cells[ColNewName].Value?.ToString() ?? node.OriginalFileName;
             }
 
-            // Warn if the drawing itself is unchecked
+            // Warn if drawing itself is unchecked
             var drawingNode = _nodes.FirstOrDefault(n => n.Kind == DocumentKind.Drawing);
             if (drawingNode != null && !drawingNode.IsSelected)
             {
@@ -108,7 +113,6 @@ namespace InventorDrawingCopier.UI
                 if (answer == DialogResult.Yes)
                 {
                     drawingNode.IsSelected = true;
-                    // Reflect back in the grid
                     foreach (DataGridViewRow row in dgvFiles.Rows)
                     {
                         if (row.Tag == drawingNode)
@@ -122,21 +126,21 @@ namespace InventorDrawingCopier.UI
             {
                 if (string.IsNullOrWhiteSpace(node.NewName))
                 {
-                    MessageBox.Show($"New name for '{node.OriginalFileName}' cannot be empty.",
+                    MessageBox.Show("New name for '" + node.OriginalFileName + "' cannot be empty.",
                         "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
                 if (node.NewName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
                 {
-                    MessageBox.Show($"New name '{node.NewName}' contains invalid characters.",
+                    MessageBox.Show("New name '" + node.NewName + "' contains invalid characters.",
                         "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
             }
 
             DestinationFolder = dest;
-            DialogResult = DialogResult.OK;
+            DialogResult      = DialogResult.OK;
             Close();
         }
 
