@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using Inventor;
 
 namespace InventorDrawingCopier.Core
@@ -28,8 +27,7 @@ namespace InventorDrawingCopier.Core
 
             TraverseReferencedDocuments(drawing.ReferencedDocuments, result, depth: 1);
 
-            // Close any documents we silently opened during traversal
-            foreach (var doc in _openedByTraversal)
+            foreach (Document doc in _openedByTraversal)
             {
                 try { doc.Close(SkipSave: true); } catch { }
             }
@@ -48,10 +46,8 @@ namespace InventorDrawingCopier.Core
                 _visited.Add(fullPath);
 
                 DocumentKind kind = GetDocumentKind(doc);
-                // Auto-uncheck standard Content Center library parts
-                bool isLibraryPart = IsContentCenterFile(fullPath);
-                var node = new DocumentNode(fullPath, kind, depth) { IsSelected = !isLibraryPart };
-                result.Add(node);
+                bool isLibrary = IsContentCenterFile(fullPath);
+                result.Add(new DocumentNode(fullPath, kind, depth) { IsSelected = !isLibrary });
 
                 if (doc.DocumentType == DocumentTypeEnum.kAssemblyDocumentObject)
                 {
@@ -77,7 +73,7 @@ namespace InventorDrawingCopier.Core
             }
             catch
             {
-                return; // Virtual or proxy occurrence — skip
+                return;
             }
 
             if (string.IsNullOrEmpty(fullPath) || _visited.Contains(fullPath))
@@ -86,9 +82,8 @@ namespace InventorDrawingCopier.Core
             _visited.Add(fullPath);
 
             DocumentKind kind = GetKindFromPath(fullPath);
-            bool isLibraryPart = IsContentCenterFile(fullPath);
-            var node = new DocumentNode(fullPath, kind, depth) { IsSelected = !isLibraryPart };
-            result.Add(node);
+            bool isLibrary = IsContentCenterFile(fullPath);
+            result.Add(new DocumentNode(fullPath, kind, depth) { IsSelected = !isLibrary });
 
             if (occurrence.DefinitionDocumentType == DocumentTypeEnum.kAssemblyDocumentObject)
             {
@@ -103,16 +98,15 @@ namespace InventorDrawingCopier.Core
                     }
                     else
                     {
-                        subAsm = (AssemblyDocument)_app.Documents.Open(fullPath, false);
-                        _openedByTraversal.Add(subAsm);
+                        // Open returns Document; store before casting
+                        Document openedDoc = _app.Documents.Open(fullPath, false);
+                        _openedByTraversal.Add(openedDoc);
+                        subAsm = (AssemblyDocument)openedDoc;
                     }
 
                     TraverseAssembly(subAsm, result, depth + 1);
                 }
-                catch
-                {
-                    // If we can't open the sub-assembly, skip its children
-                }
+                catch { }
             }
         }
 
@@ -132,9 +126,9 @@ namespace InventorDrawingCopier.Core
 
         private static bool IsContentCenterFile(string fullPath)
         {
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string contentCenterPath = Path.Combine(programFiles, "Autodesk");
-            return fullPath.StartsWith(contentCenterPath, StringComparison.OrdinalIgnoreCase);
+            string programFiles = System.Environment.GetFolderPath(System.Environment.SpecialFolder.ProgramFiles);
+            string autodesk = System.IO.Path.Combine(programFiles, "Autodesk");
+            return fullPath.StartsWith(autodesk, StringComparison.OrdinalIgnoreCase);
         }
 
         private static DocumentKind GetDocumentKind(Document doc)
@@ -150,7 +144,7 @@ namespace InventorDrawingCopier.Core
 
         private static DocumentKind GetKindFromPath(string path)
         {
-            string ext = Path.GetExtension(path).ToLowerInvariant();
+            string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
             switch (ext)
             {
                 case ".iam": return DocumentKind.Assembly;

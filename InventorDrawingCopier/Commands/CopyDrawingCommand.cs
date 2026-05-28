@@ -11,7 +11,7 @@ namespace InventorDrawingCopier.Commands
         private readonly Inventor.Application _app;
         private ButtonDefinition _buttonDef;
 
-        private const string ClientId         = "{FDE638E9-B07C-409D-8A89-57BCB9D3DDD2}";
+        private const string ClientId          = "{FDE638E9-B07C-409D-8A89-57BCB9D3DDD2}";
         private const string ButtonInternalName = "InventorDrawingCopier_CopyDrawing";
         private const string PanelInternalName  = "InventorDrawingCopier_Panel";
 
@@ -32,8 +32,7 @@ namespace InventorDrawingCopier.Commands
                 "Copy drawing and all referenced parts/assemblies to a new location",
                 "Copy Drawing\nCopies this drawing and all referenced files to a new folder, relinking internal references.",
                 null,
-                null,
-                ButtonDisplayEnum.kDisplayTextInLearningPanel);
+                null);
 
             _buttonDef.OnExecute += ButtonDef_OnExecute;
 

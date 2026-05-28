@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using Inventor;
@@ -18,7 +17,7 @@ namespace InventorDrawingCopier.Core
 
         public void CopyAndRelink(List<DocumentNode> nodes, DrawingDocument originalDrawing, string destinationFolder)
         {
-            Directory.CreateDirectory(destinationFolder);
+            System.IO.Directory.CreateDirectory(destinationFolder);
 
             var pathMap = BuildPathMap(nodes, destinationFolder);
 
@@ -27,10 +26,10 @@ namespace InventorDrawingCopier.Core
             {
                 string destPath = pathMap[node.OriginalFullPath];
 
-                if (File.Exists(destPath))
+                if (System.IO.File.Exists(destPath))
                 {
                     var answer = MessageBox.Show(
-                        $"File already exists:\n{destPath}\n\nOverwrite?",
+                        "File already exists:\n" + destPath + "\n\nOverwrite?",
                         "File Exists",
                         MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question);
@@ -39,29 +38,23 @@ namespace InventorDrawingCopier.Core
                         continue;
                 }
 
-                File.Copy(node.OriginalFullPath, destPath, overwrite: true);
+                System.IO.File.Copy(node.OriginalFullPath, destPath, overwrite: true);
                 node.CopiedFullPath = destPath;
             }
 
-            // Step 2: Relink assemblies bottom-up (deepest first)
-            var copiedAssemblies = nodes
-                .Where(n => n.IsSelected && n.Kind == DocumentKind.Assembly && n.CopiedFullPath != null)
+            // Step 2: Relink each copied document via ReferencedFileDescriptors.
+            // Process deepest nodes first so child assemblies are relinked before parents.
+            var selectedCopied = nodes
+                .Where(n => n.IsSelected && n.CopiedFullPath != null)
                 .OrderByDescending(n => n.Depth)
                 .ToList();
 
-            foreach (var asmNode in copiedAssemblies)
+            foreach (var node in selectedCopied)
             {
-                RelinkAssembly(asmNode.CopiedFullPath, pathMap);
+                RelinkDocument(node.CopiedFullPath, pathMap);
             }
 
-            // Step 3: Relink the copied drawing
-            var drawingNode = nodes.FirstOrDefault(n => n.Kind == DocumentKind.Drawing && n.IsSelected && n.CopiedFullPath != null);
-            if (drawingNode != null)
-            {
-                RelinkDrawing(drawingNode.CopiedFullPath, pathMap);
-            }
-
-            // Step 4: Open all new files in Inventor (shallowest first so parents open before children)
+            // Step 3: Open all new files in Inventor visibly (shallowest first)
             var filesToOpen = nodes
                 .Where(n => n.IsSelected && n.CopiedFullPath != null)
                 .OrderBy(n => n.Depth)
@@ -72,22 +65,69 @@ namespace InventorDrawingCopier.Core
                 try
                 {
                     if (!IsDocumentOpen(node.CopiedFullPath, out _))
-                    {
                         _app.Documents.Open(node.CopiedFullPath, true);
-                    }
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"Could not open {node.CopiedFullPath}: {ex.Message}");
+                    System.Diagnostics.Debug.WriteLine("Could not open " + node.CopiedFullPath + ": " + ex.Message);
                 }
             }
 
-            int copiedCount = nodes.Count(n => n.IsSelected && n.CopiedFullPath != null);
+            int count = nodes.Count(n => n.IsSelected && n.CopiedFullPath != null);
             MessageBox.Show(
-                $"Successfully copied {copiedCount} file(s) to:\n{destinationFolder}",
+                "Successfully copied " + count + " file(s) to:\n" + destinationFolder,
                 "Copy Complete",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
+        }
+
+        /// <summary>
+        /// Updates all file references inside a copied document using the Inventor
+        /// ReferencedFileDescriptors API, which works uniformly for .ipt, .iam, and .idw/.dwg.
+        /// </summary>
+        private void RelinkDocument(string copiedDocPath, Dictionary<string, string> pathMap)
+        {
+            bool wasAlreadyOpen = IsDocumentOpen(copiedDocPath, out Document existingDoc);
+            Document doc = null;
+
+            try
+            {
+                doc = wasAlreadyOpen
+                    ? existingDoc
+                    : _app.Documents.Open(copiedDocPath, false);
+
+                // ReferencedFileDescriptors is the correct Inventor API for changing
+                // file-level references in any document type (assembly, part, drawing).
+                foreach (ReferencedFileDescriptor refFile in doc.File.ReferencedFileDescriptors)
+                {
+                    string origRef = refFile.FullFileName;
+                    if (pathMap.TryGetValue(origRef, out string newPath))
+                    {
+                        try
+                        {
+                            refFile.ReplaceReference(newPath);
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine(
+                                "ReplaceReference failed " + origRef + " -> " + newPath + ": " + ex.Message);
+                        }
+                    }
+                }
+
+                doc.Save2(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("RelinkDocument failed for " + copiedDocPath + ": " + ex.Message);
+            }
+            finally
+            {
+                if (!wasAlreadyOpen && doc != null)
+                {
+                    try { doc.Close(SkipSave: false); } catch { }
+                }
+            }
         }
 
         private Dictionary<string, string> BuildPathMap(List<DocumentNode> nodes, string destinationFolder)
@@ -96,123 +136,10 @@ namespace InventorDrawingCopier.Core
             foreach (var node in nodes.Where(n => n.IsSelected))
             {
                 string newFileName = node.NewName + node.Extension;
-                string destPath = Path.Combine(destinationFolder, newFileName);
+                string destPath = System.IO.Path.Combine(destinationFolder, newFileName);
                 map[node.OriginalFullPath] = destPath;
             }
             return map;
-        }
-
-        private void RelinkAssembly(string copiedAsmPath, Dictionary<string, string> pathMap)
-        {
-            bool wasAlreadyOpen = IsDocumentOpen(copiedAsmPath, out Document existingDoc);
-            AssemblyDocument asmDoc = null;
-
-            try
-            {
-                asmDoc = wasAlreadyOpen
-                    ? (AssemblyDocument)existingDoc
-                    : (AssemblyDocument)_app.Documents.Open(copiedAsmPath, false);
-
-                RelinkOccurrences(asmDoc.ComponentDefinition.Occurrences, pathMap);
-                asmDoc.Save2(false);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"RelinkAssembly failed for {copiedAsmPath}: {ex.Message}");
-            }
-            finally
-            {
-                if (!wasAlreadyOpen && asmDoc != null)
-                {
-                    try { asmDoc.Close(SkipSave: false); } catch { }
-                }
-            }
-        }
-
-        private void RelinkOccurrences(ComponentOccurrences occurrences, Dictionary<string, string> pathMap)
-        {
-            foreach (ComponentOccurrence occurrence in occurrences)
-            {
-                string currentRefPath;
-                try
-                {
-                    currentRefPath = occurrence.ReferencedDocumentDescriptor.FullDocumentName;
-                }
-                catch
-                {
-                    continue; // Virtual or proxy occurrence
-                }
-
-                if (pathMap.TryGetValue(currentRefPath, out string newPath))
-                {
-                    try
-                    {
-                        occurrence.ReferencedDocumentDescriptor.ReplaceReference(newPath);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"ReplaceReference failed {currentRefPath} -> {newPath}: {ex.Message}");
-                    }
-                }
-
-                // Recurse into sub-assembly occurrences
-                if (occurrence.DefinitionDocumentType == DocumentTypeEnum.kAssemblyDocumentObject)
-                {
-                    try
-                    {
-                        RelinkOccurrences(occurrence.SubOccurrences, pathMap);
-                    }
-                    catch { }
-                }
-            }
-        }
-
-        private void RelinkDrawing(string copiedDrawingPath, Dictionary<string, string> pathMap)
-        {
-            bool wasAlreadyOpen = IsDocumentOpen(copiedDrawingPath, out Document existingDoc);
-            DrawingDocument drawDoc = null;
-
-            try
-            {
-                drawDoc = wasAlreadyOpen
-                    ? (DrawingDocument)existingDoc
-                    : (DrawingDocument)_app.Documents.Open(copiedDrawingPath, false);
-
-                // Collect references to replace first to avoid modifying collection while iterating
-                var toReplace = new List<(Document refDoc, string newPath)>();
-                foreach (Document refDoc in drawDoc.ReferencedDocuments)
-                {
-                    if (pathMap.TryGetValue(refDoc.FullFileName, out string newPath))
-                    {
-                        toReplace.Add((refDoc, newPath));
-                    }
-                }
-
-                foreach (var (refDoc, newPath) in toReplace)
-                {
-                    try
-                    {
-                        drawDoc.ReferencedDocuments.Replace(refDoc, newPath, true);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"Drawing replace ref failed {refDoc.FullFileName}: {ex.Message}");
-                    }
-                }
-
-                drawDoc.Save2(false);
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"RelinkDrawing failed for {copiedDrawingPath}: {ex.Message}");
-            }
-            finally
-            {
-                if (!wasAlreadyOpen && drawDoc != null)
-                {
-                    try { drawDoc.Close(SkipSave: false); } catch { }
-                }
-            }
         }
 
         private bool IsDocumentOpen(string fullPath, out Document document)

@@ -23,7 +23,7 @@ namespace InventorDrawingCopier.UI
             _nodes = nodes;
             InitializeComponent();
             lblDrawingPath.Text = "Drawing: " + drawingPath;
-            txtDestinationFolder.Text = Path.GetDirectoryName(drawingPath) + "_Copy";
+            txtDestinationFolder.Text = System.IO.Path.GetDirectoryName(drawingPath) + "_Copy";
             PopulateGrid();
         }
 
@@ -127,7 +127,7 @@ namespace InventorDrawingCopier.UI
                     return;
                 }
 
-                if (node.NewName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                if (node.NewName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
                 {
                     MessageBox.Show($"New name '{node.NewName}' contains invalid characters.",
                         "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
