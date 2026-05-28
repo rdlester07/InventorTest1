@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Addin Type="Standard">
+  <ClassId>{FDE638E9-B07C-409D-8A89-57BCB9D3DDD2}</ClassId>
+  <ClientId>{FDE638E9-B07C-409D-8A89-57BCB9D3DDD2}</ClientId>
+  <DisplayName>Drawing Copier</DisplayName>
+  <Description>Copies a drawing and all its referenced parts and assemblies to a new location, relinking internal references to the new copies.</Description>
+  <Assembly>InventorDrawingCopier.dll</Assembly>
+  <LoadOnStartUp>1</LoadOnStartUp>
+  <UserUnloadable>1</UserUnloadable>
+  <Hidden>0</Hidden>
+  <SupportedSoftwareVersionGreaterThan>28.0</SupportedSoftwareVersionGreaterThan>
+</Addin>

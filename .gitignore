@@ -1,0 +1,15 @@
+# Build outputs
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# NuGet
+packages/
+*.nupkg
+
+# Compiled output - don't track the DLL since it's deployed via post-build
+*.dll
+*.pdb
+*.exe

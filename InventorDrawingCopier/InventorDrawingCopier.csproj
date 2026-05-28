@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <ProjectGuid>{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>InventorDrawingCopier</RootNamespace>
+    <AssemblyName>InventorDrawingCopier</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x64' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x64' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Autodesk.Inventor.Interop.dll must NOT be copied locally.
+      Inventor provides it at runtime from its own installation.
+      HintPath is the standard Inventor 2025 location — adjust if installed elsewhere.
+    -->
+    <Reference Include="Autodesk.Inventor.Interop">
+      <HintPath>C:\Program Files\Autodesk\Inventor 2025\Bin\Public Assemblies\Autodesk.Inventor.Interop.dll</HintPath>
+      <EmbedInteropTypes>False</EmbedInteropTypes>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="stdole">
+      <EmbedInteropTypes>False</EmbedInteropTypes>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="AddIn\StandardAddInServer.cs" />
+    <Compile Include="Commands\CopyDrawingCommand.cs" />
+    <Compile Include="Core\DocumentNode.cs" />
+    <Compile Include="Core\DocumentTraverser.cs" />
+    <Compile Include="Core\CopyEngine.cs" />
+    <Compile Include="UI\CopyDrawingForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="UI\CopyDrawingForm.Designer.cs">
+      <DependentUpon>CopyDrawingForm.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="InventorDrawingCopier.addin" />
+  </ItemGroup>
+
+  <!--
+    Post-build: deploy the DLL and .addin manifest to the per-user Inventor Addins folder.
+    Inventor scans this folder on startup to discover addins.
+    The .addin file's <Assembly> element uses a relative name so Inventor resolves it
+    from the same folder as the manifest.
+  -->
+  <Target Name="AfterBuild">
+    <PropertyGroup>
+      <InventorAddinsDir>$(APPDATA)\Autodesk\Inventor Addins\</InventorAddinsDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(InventorAddinsDir)" Condition="!Exists('$(InventorAddinsDir)')" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(InventorAddinsDir)" />
+    <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(InventorAddinsDir)"
+          Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+    <Copy SourceFiles="$(ProjectDir)InventorDrawingCopier.addin" DestinationFolder="$(InventorAddinsDir)" />
+  </Target>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
