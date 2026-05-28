@@ -17,6 +17,12 @@ namespace InventorDrawingCopier.AddIn
             _inventorApp = addInSiteObject.Application;
             _copyDrawingCommand = new CopyDrawingCommand(_inventorApp);
 
+            // Always create the ButtonDefinition — Inventor needs it every session
+            // to bind the ribbon control it remembered from the previous session.
+            _copyDrawingCommand.CreateCommandDefinition();
+
+            // Only add ribbon controls on firstTime. After that, Inventor persists
+            // the panel/button layout itself and just needs the definition above.
             if (firstTime)
             {
                 _copyDrawingCommand.AddToRibbon();

@@ -11,7 +11,7 @@ namespace InventorDrawingCopier.Commands
         private readonly Inventor.Application _app;
         private ButtonDefinition _buttonDef;
 
-        private const string ClientId          = "{FDE638E9-B07C-409D-8A89-57BCB9D3DDD2}";
+        private const string ClientId           = "{FDE638E9-B07C-409D-8A89-57BCB9D3DDD2}";
         private const string ButtonInternalName = "InventorDrawingCopier_CopyDrawing";
         private const string PanelInternalName  = "InventorDrawingCopier_Panel";
 
@@ -20,7 +20,11 @@ namespace InventorDrawingCopier.Commands
             _app = app;
         }
 
-        public void AddToRibbon()
+        /// <summary>
+        /// Creates the ButtonDefinition and wires the click handler.
+        /// Must be called every Activate() so the ribbon control has something to bind to.
+        /// </summary>
+        public void CreateCommandDefinition()
         {
             ControlDefinitions ctrlDefs = _app.CommandManager.ControlDefinitions;
 
@@ -30,46 +34,55 @@ namespace InventorDrawingCopier.Commands
                 CommandTypesEnum.kNonShapeEditCmdType,
                 ClientId,
                 "Copy drawing and all referenced parts/assemblies to a new location",
-                "Copy Drawing\nCopies this drawing and all referenced files to a new folder, relinking internal references.",
-                null,
-                null);
+                "Copy Drawing\nCopies this drawing and all referenced files to a new folder.");
 
             _buttonDef.OnExecute += ButtonDef_OnExecute;
+        }
 
-            // Place the button in the Drawing ribbon → Manage tab
+        /// <summary>
+        /// Adds the button to the Drawing ribbon. Called only on firstTime so Inventor
+        /// does not create duplicate panels on subsequent sessions.
+        /// </summary>
+        public void AddToRibbon()
+        {
             Ribbon drawingRibbon = _app.UserInterfaceManager.Ribbons["Drawing"];
-            RibbonTab manageTab;
 
-            try
-            {
-                manageTab = drawingRibbon.RibbonTabs["id_TabDrawingManage"];
-            }
-            catch
-            {
-                // Fall back to the first available tab if Manage tab ID differs
-                manageTab = drawingRibbon.RibbonTabs[1];
-            }
+            RibbonTab manageTab = FindManageTab(drawingRibbon);
 
             RibbonPanel panel;
             try
             {
-                panel = manageTab.RibbonPanels.Add("File Utilities", PanelInternalName, ClientId, "", false);
+                panel = manageTab.RibbonPanels.Add(
+                    "File Utilities", PanelInternalName, ClientId, "", false);
             }
             catch
             {
-                // Panel already exists from a previous session load
+                // Panel already exists (e.g., UI reset then reload)
                 panel = manageTab.RibbonPanels[PanelInternalName];
             }
 
             panel.CommandControls.AddButton(_buttonDef, true);
         }
 
+        private static RibbonTab FindManageTab(Ribbon drawingRibbon)
+        {
+            // Try the standard internal ID first
+            try { return drawingRibbon.RibbonTabs["id_TabDrawingManage"]; } catch { }
+
+            // Fall back: search by display name (handles locale differences)
+            foreach (RibbonTab tab in drawingRibbon.RibbonTabs)
+            {
+                if (tab.DisplayName.IndexOf("Manage", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return tab;
+            }
+
+            // Last resort: use the first tab
+            return drawingRibbon.RibbonTabs[1];
+        }
+
         private void ButtonDef_OnExecute(NameValueMap context)
         {
-            try
-            {
-                Execute();
-            }
+            try { Execute(); }
             catch (Exception ex)
             {
                 MessageBox.Show(
